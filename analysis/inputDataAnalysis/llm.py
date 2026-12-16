@@ -23,6 +23,18 @@ from pydantic import BaseModel, ValidationError
 from .config import Settings, get_settings
 
 try:
+    from llm_runtime import create_llm_client, current_llm_config, register_request_llm_client
+except ImportError:  # standalone analysis/ CLI
+
+    def current_llm_config():
+        return None
+
+    def register_request_llm_client(client: AsyncOpenAI) -> None:
+        return None
+
+    create_llm_client = None
+
+try:
     from llm_compat import create_chat_completion, reasoning_effort
 except ImportError:  # analysis/ uruchomione bez backend/ na sys.path
     sys.path.append(str(Path(__file__).resolve().parents[2] / "backend"))
@@ -44,6 +56,15 @@ _json_schema_unsupported = False
 
 
 def _client(settings: Settings) -> AsyncOpenAI:
+    request_config = current_llm_config()
+    if request_config and create_llm_client:
+        client = create_llm_client(
+            request_config,
+            timeout=settings.timeout,
+            max_retries=settings.max_retries,
+        )
+        register_request_llm_client(client)
+        return client
     # Klient HTTP jest związany z pętlą zdarzeń; synchroniczne analyze() zamyka go po każdym
     # asyncio.run przez reset_clients().
     if settings not in _clients:

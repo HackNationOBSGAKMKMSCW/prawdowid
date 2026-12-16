@@ -368,6 +368,37 @@ a:focus-visible {
   background: var(--c-surface);
 }
 
+.llm-input {
+  width: 100%;
+  min-height: 58px;
+  border: 2px solid var(--c-line-strong);
+  border-radius: var(--radius-control);
+  padding: 12px 16px;
+  font: 400 19px/1.4 var(--font);
+  color: var(--c-text);
+  background: var(--c-surface);
+}
+
+.llm-input:focus {
+  outline: none;
+  border-color: var(--c-navy);
+  box-shadow: 0 0 0 4px var(--c-focus-ring);
+}
+
+.llm-status {
+  margin: 0;
+  color: var(--c-success, #17603a);
+  font: 700 18px/1.4 var(--font);
+}
+
+.demo-llm-note {
+  margin-top: -12px;
+}
+
+.llm-settings-link {
+  align-self: center;
+}
+
 .textarea::placeholder {
   color: var(--c-placeholder);
 }

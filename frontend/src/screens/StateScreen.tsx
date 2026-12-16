@@ -8,7 +8,7 @@ interface StateContent {
   body: string;
   action: string;
   /** `edit` wraca do formularza z treścią (trzeba ją poprawić), `retry` ponawia sprawdzenie. */
-  then?: 'edit' | 'retry';
+  then?: 'edit' | 'retry' | 'settings';
 }
 
 const LINK_ACTION = 'Popraw wiadomość';
@@ -43,7 +43,7 @@ const FAILURES: Partial<Record<ApiErrorCode, StateContent>> = {
     icon: '…',
     tone: 'info',
     title: 'Ta wiadomość jest za długa',
-    body: 'Wklej najważniejszy fragment — najwyżej 20 000 znaków.',
+    body: 'Wklej najważniejszy fragment — najwyżej 15 000 znaków.',
     action: 'Skróć wiadomość',
     then: 'edit',
   },
@@ -84,6 +84,14 @@ const FAILURES: Partial<Record<ApiErrorCode, StateContent>> = {
     title: 'Sprawdzanie trwało za długo',
     body: 'Źródła odpowiadały zbyt wolno. Spróbuj jeszcze raz za chwilę.',
     action: 'Spróbuj jeszcze raz',
+  },
+  invalid_llm_config: {
+    icon: '?',
+    tone: 'info',
+    title: 'Sprawdź ustawienia modelu AI',
+    body: 'Adres usługi musi być poprawnym, publicznym adresem HTTPS. Możesz poprawić go w ustawieniach połączenia.',
+    action: 'Zmień ustawienia modelu',
+    then: 'settings',
   },
   timeout: {
     icon: '…',
@@ -126,11 +134,12 @@ const CONTENT: Record<StateKind, StateContent> = {
 };
 
 export default function StateScreen({ kind, failure }: { kind: StateKind; failure?: FailureInfo }) {
-  const { goStart, retry } = useChecker();
+  const { goStart, retry, openLlmSettings } = useChecker();
   const content = (kind === 'failure' && failure && FAILURES[failure.code]) || CONTENT[kind];
 
   const onAction = () => {
-    if (kind === 'clarify' || content.then === 'edit') goStart(false);
+    if (content.then === 'settings') openLlmSettings();
+    else if (kind === 'clarify' || content.then === 'edit') goStart(false);
     else if (kind === 'out_of_scope') goStart(true);
     else retry();
   };

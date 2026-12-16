@@ -24,7 +24,7 @@ function useServerUp(): boolean | null {
 }
 
 export default function StartScreen() {
-  const { input, setInput, error, run } = useChecker();
+  const { input, setInput, error, run, openLlmSettings, llmConfig } = useChecker();
   const serverUp = useServerUp();
   const sources = useTrustedSourceGroups();
 
@@ -84,6 +84,15 @@ export default function StartScreen() {
       </form>
 
       <p className="note note--center">Za darmo, bez logowania.</p>
+      <p className="note note--center demo-llm-note">
+        To demo. Prawdziwe sprawdzanie wymaga trybu live i własnego dostępu do modelu AI; dane
+        połączenia nie są zapisywane.
+      </p>
+      {llmConfig && (
+        <button type="button" className="btn-link llm-settings-link" onClick={openLlmSettings}>
+          Zmień ustawienia modelu AI
+        </button>
+      )}
 
       <div className="whatsapp">
         <span className="whatsapp__label">Możesz też napisać na WhatsApp:</span>

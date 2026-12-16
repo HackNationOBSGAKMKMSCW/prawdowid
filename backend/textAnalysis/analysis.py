@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 
 from llm_compat import create_chat_completion, reasoning_effort
+from llm_runtime import create_llm_client, current_llm_config
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -353,11 +354,16 @@ class ProxyContextAnalyzer(BaseTextAnalyzer):
     ):
         if client is None and not api_key:
             raise AnalysisConfigurationError("Set FREELLM_API_KEY to analyze text.")
-        self.client = client or AsyncOpenAI(
-            api_key=api_key,
-            base_url=base_url,
-            timeout=timeout,
-            max_retries=max_retries,
+        request_config = current_llm_config()
+        self.client = client or (
+            create_llm_client(request_config, timeout=timeout, max_retries=max_retries)
+            if request_config
+            else AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=timeout,
+                max_retries=max_retries,
+            )
         )
         self._owns_client = client is None
         self.model = model

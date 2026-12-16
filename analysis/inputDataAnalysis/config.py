@@ -9,6 +9,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+try:
+    from llm_runtime import current_llm_config
+except ImportError:  # standalone analysis/ CLI
+
+    def current_llm_config():
+        return None
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_PATH = PROJECT_ROOT / ".env"
 LEGACY_ENV_PATH = PROJECT_ROOT / "backend" / ".env"
@@ -24,8 +31,22 @@ class Settings:
     max_retries: int = 5  # SDK ponawia 429/5xx z wykładniczym odstępem
 
 
-@cache
 def get_settings() -> Settings:
+    request_llm = current_llm_config()
+    if request_llm:
+        return Settings(
+            api_key=request_llm.api_key,
+            base_url=request_llm.base_url,
+            model=request_llm.model,
+            timeout=float(os.getenv("LLM_TIMEOUT", "60")),
+            temperature=float(os.getenv("LLM_TEMPERATURE", "0.1")),
+            max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),
+        )
+    return _get_environment_settings()
+
+
+@cache
+def _get_environment_settings() -> Settings:
     load_dotenv(ENV_PATH, override=False)
     # Starsze nazwy LLM_* pozostają akceptowane, by nie blokować dotychczasowych .env.
     load_dotenv(LEGACY_ENV_PATH, override=False)

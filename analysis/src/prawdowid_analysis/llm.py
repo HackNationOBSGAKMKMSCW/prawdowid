@@ -18,6 +18,15 @@ from openai import AsyncOpenAI, OpenAIError, RateLimitError
 from .config import Settings
 
 try:
+    from llm_runtime import create_llm_client, current_llm_config
+except ImportError:  # standalone analysis/ CLI
+
+    def current_llm_config():
+        return None
+
+    create_llm_client = None
+
+try:
     from llm_compat import create_chat_completion, reasoning_effort
 except ImportError:  # analysis/ uruchomione bez backend/ na sys.path
     sys.path.append(str(Path(__file__).resolve().parents[3] / "backend"))
@@ -72,11 +81,20 @@ class OpenAIChatClient:
     def __init__(self, settings: Settings, *, client: AsyncOpenAI | None = None):
         if client is None and not settings.api_key:
             raise LLMConfigurationError("Ustaw FREELLM_API_KEY, aby uruchomić werdykt.")
-        self._client = client or AsyncOpenAI(
-            api_key=settings.api_key,
-            base_url=settings.base_url,
-            timeout=settings.timeout,
-            max_retries=settings.max_retries,
+        request_config = current_llm_config()
+        self._client = client or (
+            create_llm_client(
+                request_config,
+                timeout=settings.timeout,
+                max_retries=settings.max_retries,
+            )
+            if request_config and create_llm_client
+            else AsyncOpenAI(
+                api_key=settings.api_key,
+                base_url=settings.base_url,
+                timeout=settings.timeout,
+                max_retries=settings.max_retries,
+            )
         )
         self._owns_client = client is None
         self.model = settings.model

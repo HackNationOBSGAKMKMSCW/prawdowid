@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
+from llm_runtime import current_llm_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -42,11 +43,13 @@ class Settings:
     @classmethod
     def from_environment(cls) -> "Settings":
         _apply_admin_overrides()
+        request_llm = current_llm_config()
         return cls(
-            freellm_api_key=os.getenv("FREELLM_API_KEY"),
-            freellm_base_url=os.getenv("FREELLM_BASE_URL"),
-            freellm_model=os.getenv("TEXT_ANALYSIS_MODEL")
-            or os.getenv("FREELLM_MODEL", "gpt-4o-mini"),
+            freellm_api_key=request_llm.api_key if request_llm else os.getenv("FREELLM_API_KEY"),
+            freellm_base_url=request_llm.base_url if request_llm else os.getenv("FREELLM_BASE_URL"),
+            freellm_model=request_llm.model
+            if request_llm
+            else os.getenv("TEXT_ANALYSIS_MODEL") or os.getenv("FREELLM_MODEL", "gpt-4o-mini"),
             google_fact_check_api_key=os.getenv("GOOGLE_FACT_CHECK_API_KEY"),
             llm_timeout=float(os.getenv("FREELLM_TIMEOUT", "30")),
             llm_max_retries=int(os.getenv("FREELLM_MAX_RETRIES", "2")),

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import api_store
@@ -122,6 +124,149 @@ def test_errors_have_code_for_the_frontend(client):
 def test_health(client):
     test_client, _ = client
     assert test_client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_post_check_uses_request_llm_settings_without_mutating_environment(monkeypatch):
+    import api_routes
+    from llm_runtime import current_llm_config
+
+    observed = []
+    before = {
+        key: os.environ.get(key)
+        for key in ("FREELLM_API_KEY", "FREELLM_BASE_URL", "FREELLM_MODEL")
+    }
+
+    async def runner(text: str) -> dict:
+        observed.append((text, current_llm_config()))
+        return report()
+
+    async def public_dns(host: str, port: int) -> list[str]:
+        assert host == "provider.example" and port == 443
+        return ["8.8.8.8"]
+
+    monkeypatch.setattr(api_routes, "resolve_host", public_dns)
+    app = create_app(store=FakeStore(), verification_runner=runner)
+    payload = {
+        "text": "Sprawdź tę wiadomość.",
+        "llm": {
+            "model": "gemma4",
+            "base_url": "https://provider.example/v1",
+            "api_key": "temporary-test-secret",
+        },
+    }
+    with TestClient(app) as test_client:
+        response = test_client.post("/api/check", json=payload)
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert observed[0][0] == payload["text"]
+    assert observed[0][1].model == "gemma4"
+    assert observed[0][1].base_url == "https://provider.example/v1"
+    assert observed[0][1].api_key == "temporary-test-secret"
+    assert current_llm_config() is None
+    assert before == {
+        key: os.environ.get(key)
+        for key in ("FREELLM_API_KEY", "FREELLM_BASE_URL", "FREELLM_MODEL")
+    }
+
+
+def test_llm_connection_test_does_not_return_or_persist_credentials(monkeypatch):
+    import api_routes
+
+    calls = {}
+
+    class FakeClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+        async def create(self, **kwargs):
+            calls["request"] = kwargs
+
+        async def close(self):
+            calls["closed"] = True
+
+    def fake_client(config, *, timeout, max_retries):
+        calls["config"] = config
+        calls["timeout"] = timeout
+        calls["max_retries"] = max_retries
+        return FakeClient()
+
+    async def public_dns(host: str, port: int) -> list[str]:
+        return ["8.8.8.8"]
+
+    monkeypatch.setattr(api_routes, "resolve_host", public_dns)
+    monkeypatch.setattr(api_routes, "create_llm_client", fake_client)
+    app = create_app(store=FakeStore())
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            "/api/llm/test",
+            json={
+                "model": "gemma4",
+                "base_url": "https://provider.example/v1",
+                "api_key": "temporary-test-secret",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert response.headers["cache-control"] == "no-store"
+    assert "temporary-test-secret" not in response.text
+    assert calls["config"].api_key == "temporary-test-secret"
+    assert calls["config"].resolved_address == "8.8.8.8"
+    assert calls["timeout"] == 15
+    assert calls["request"]["model"] == "gemma4"
+    assert calls["closed"] is True
+
+
+def test_llm_endpoint_rejects_non_https_or_private_urls(client, monkeypatch):
+    test_client, _ = client
+    payload = {
+        "text": "Sprawdź tę wiadomość.",
+        "llm": {"model": "m", "base_url": "http://provider.example/v1", "api_key": "key"},
+    }
+    response = test_client.post("/api/check", json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_llm_config"
+
+    import api_routes
+
+    async def private_dns(host: str, port: int) -> list[str]:
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr(api_routes, "resolve_host", private_dns)
+    payload["llm"]["base_url"] = "https://provider.example/v1"
+    private_response = test_client.post("/api/check", json=payload)
+    assert private_response.status_code == 422
+    assert private_response.json()["error"]["code"] == "invalid_llm_config"
+
+
+@pytest.mark.asyncio
+async def test_custom_llm_transport_pins_connection_to_validated_ip():
+    import httpx
+    from llm_runtime import _PinnedTransport
+
+    captured = {}
+
+    class FakeTransport:
+        async def handle_async_request(self, request):
+            captured["request"] = request
+            return httpx.Response(200, request=request)
+
+        async def aclose(self):
+            return None
+
+    transport = _PinnedTransport("https://provider.example/v1", "8.8.8.8")
+    transport.transport = FakeTransport()
+    response = await transport.handle_async_request(
+        httpx.Request("POST", "https://provider.example/v1/chat/completions")
+    )
+    request = captured["request"]
+
+    assert response.status_code == 200
+    assert request.url.host == "8.8.8.8"
+    assert request.headers["host"] == "provider.example"
+    assert request.extensions["sni_hostname"] == "provider.example"
+    await transport.aclose()
 
 
 class FakeSourceTable:
