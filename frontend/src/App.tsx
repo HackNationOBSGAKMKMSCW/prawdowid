@@ -7,6 +7,7 @@ import Header from './components/Header.tsx';
 import ViewSwitch from './components/ViewSwitch.tsx';
 import { AnnouncerProvider } from './lib/announcer.tsx';
 import { CheckerContext, useChecker, useCheckerState } from './lib/checker.ts';
+import { LlmProvider } from './lib/LlmProvider.tsx';
 import { SpeechProvider } from './lib/SpeechProvider.tsx';
 import { usePreferences } from './lib/usePreferences.ts';
 import AccessibilityPage from './pages/AccessibilityPage.tsx';
@@ -29,19 +30,21 @@ export default function App() {
   const checker = useCheckerState();
 
   return (
-    <CheckerContext.Provider value={checker}>
-      <Routes>
-        <Route
-          path="/whatsapp"
-          element={
-            <Suspense fallback={null}>
-              <WhatsAppView />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<WebApp prefs={prefs} />} />
-      </Routes>
-    </CheckerContext.Provider>
+    <LlmProvider>
+      <CheckerContext.Provider value={checker}>
+        <Routes>
+          <Route
+            path="/whatsapp"
+            element={
+              <Suspense fallback={null}>
+                <WhatsAppView />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<WebApp prefs={prefs} />} />
+        </Routes>
+      </CheckerContext.Provider>
+    </LlmProvider>
   );
 }
 

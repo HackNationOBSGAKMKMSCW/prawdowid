@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 from llm_compat import create_chat_completion, reasoning_effort
+from llm_override import current as current_user_llm
 
 from .mcp import McpError
 from .models import CandidateRef, DisinfoCase, DisinfoCheck, StatementCheck
@@ -65,6 +66,9 @@ def parse_json(raw: str) -> Any:
 
 def _known_disinfo_reasoning_effort() -> str | None:
     """``KNOWN_DISINFO_REASONING_EFFORT`` (``off``: nie wysyłaj), inaczej ``LLM_REASONING_EFFORT``."""
+    user = current_user_llm()
+    if user is not None and user.reasoning_effort:  # poziom wybrany przez użytkownika strony
+        return reasoning_effort()
     value = os.getenv("KNOWN_DISINFO_REASONING_EFFORT", "").strip().lower()
     if value == "off":
         return None

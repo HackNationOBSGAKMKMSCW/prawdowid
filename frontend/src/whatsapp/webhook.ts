@@ -2,6 +2,8 @@
 // The simulator plays the part of WhatsApp: it POSTs webhook payloads and
 // renders the message bodies the bot would send through the Graph API.
 
+import { llmHeaders } from '../lib/llmConfig.ts';
+
 export const SIM_USER = { waId: '48500100200', name: 'Ty' } as const;
 
 export type IncomingPart =
@@ -117,7 +119,8 @@ export async function postWebhookStream(
 ): Promise<WebhookResponse> {
   const res = await fetch(`${API_BASE}/whatsapp/webhook?stream=true`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // Model AI podłączony na stronie (okno „Model AI”) działa też w czacie.
+    headers: { 'Content-Type': 'application/json', ...llmHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`);

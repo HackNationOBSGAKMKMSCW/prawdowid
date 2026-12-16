@@ -1,7 +1,7 @@
 """Environment-backed settings shared by standalone analysis and reader calls."""
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -42,7 +42,7 @@ class Settings:
     @classmethod
     def from_environment(cls) -> "Settings":
         _apply_admin_overrides()
-        return cls(
+        settings = cls(
             freellm_api_key=os.getenv("FREELLM_API_KEY"),
             freellm_base_url=os.getenv("FREELLM_BASE_URL"),
             freellm_model=os.getenv("TEXT_ANALYSIS_MODEL")
@@ -59,3 +59,21 @@ class Settings:
             article_max_links=max(1, int(os.getenv("ARTICLE_MAX_LINKS", "5"))),
             article_max_user_links=max(0, int(os.getenv("ARTICLE_MAX_USER_LINKS", "2"))),
         )
+        return _with_user_llm(settings)
+
+
+def _with_user_llm(settings: Settings) -> Settings:
+    """Model podany przez użytkownika strony dla tego zapytania (``X-LLM-*``) zamiast FREELLM_*."""
+    try:
+        from llm_override import current
+    except ImportError:  # pakiet użyty bez backend/ na sys.path
+        return settings
+    user = current()
+    if user is None:
+        return settings
+    return replace(
+        settings,
+        freellm_api_key=user.client_api_key,
+        freellm_base_url=user.base_url,
+        freellm_model=user.model,
+    )

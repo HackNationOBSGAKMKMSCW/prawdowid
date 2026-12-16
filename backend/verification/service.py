@@ -24,6 +24,7 @@ from typing import Any
 import observability
 from articleScraping.models import ScrapingReport
 from knownDisinfo.models import DisinfoCheck
+from llm_override import error_kind, mask_secret
 from observability.context import new_request_id
 
 from . import _analysis, disinfo
@@ -172,10 +173,11 @@ def _ms(started: float) -> int:
 
 
 def _error(exc: BaseException) -> PartError:
+    """Błąd etapu; ``kind`` to błąd klienta OpenAI, gdy etap go opakował (zły klucz, limit…)."""
     if isinstance(exc, TimeoutError):
         return PartError(kind="Timeout", message="Przekroczono limit czasu oceny.")
-    message = str(exc).strip() or type(exc).__name__
-    return PartError(kind=type(exc).__name__, message=message[:_MESSAGE_LIMIT])
+    message = mask_secret(str(exc).strip()) or type(exc).__name__
+    return PartError(kind=error_kind(exc), message=message[:_MESSAGE_LIMIT])
 
 
 def _dump(value: Any) -> dict[str, Any]:

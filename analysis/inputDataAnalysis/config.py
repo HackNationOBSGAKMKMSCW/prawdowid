@@ -24,6 +24,28 @@ class Settings:
     max_retries: int = 5  # SDK ponawia 429/5xx z wykładniczym odstępem
 
 
+def user_settings() -> Settings | None:
+    """Model podany przez użytkownika strony dla tego zapytania (backend: ``X-LLM-*``).
+
+    Nie trafia do cache ``get_settings``: każde zapytanie może mieć inny model i klucz.
+    """
+    try:
+        from llm_override import current
+    except ImportError:  # analysis/ uruchomione bez backend/ na sys.path
+        return None
+    user = current()
+    if user is None:
+        return None
+    return Settings(
+        api_key=user.client_api_key,
+        base_url=user.base_url,
+        model=user.model,
+        timeout=float(os.getenv("LLM_TIMEOUT", "60")),
+        temperature=float(os.getenv("LLM_TEMPERATURE", "0.1")),
+        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),
+    )
+
+
 @cache
 def get_settings() -> Settings:
     load_dotenv(ENV_PATH, override=False)

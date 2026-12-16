@@ -24,7 +24,9 @@ Na Neonie działa:
 
 Panel trzyma wszystko w tej samej bazie Neon. Plik SQLite (`ADMIN_DB_PATH`) to tylko zapas na brak `DATABASE_URL`.
 
-**Model językowy (LLM) jest na razie wyłączony:** „Sprawdź” na stronie kończy się komunikatem o błędzie (`502 analysis_failed`). Po dodaniu zmiennych `FREELLM_*` (krok 4) i redeployu sprawdzanie zacznie działać bez zmian w kodzie.
+**Model językowy (LLM):** serwer demo nie potrzebuje własnego klucza. Przy `USER_LLM=on` (krok 4) odwiedzający podłącza model, do którego ma dostęp (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral albo dowolne API zgodne z OpenAI), w oknie **Model AI** na stronie. Klucz zostaje w jego przeglądarce i idzie do serwera tylko w nagłówkach zapytań; serwer go nie zapisuje ani nie loguje. Bez podłączonego modelu „Sprawdź” otwiera to okno. Można też dać serwerowi własny model zmiennymi `FREELLM_*`: wtedy jest domyślny, a model podany przez użytkownika ma pierwszeństwo.
+
+Aplikacja wysyła wiele zapytań do modelu w krótkim czasie, dlatego model musi mieć limit **co najmniej 15 zapytań na minutę, najlepiej około 24**. Darmowe plany (np. Gemini) mają często mniej i sprawdzanie kończy się wtedy komunikatem o limicie.
 
 ## Krok 1. Repozytorium
 
@@ -77,10 +79,11 @@ Nic więcej przy bazie nie trzeba:
 | Zmienna | Wartość | Po co |
 |---|---|---|
 | `ADMIN_USER_SALT` | losowy ciąg, np. `openssl rand -hex 32` albo `python -c "import secrets;print(secrets.token_hex(32))"` | pseudonimy użytkowników w dzienniku panelu |
-| `SPRAWDZTO_MODE` | `demo` | symulator WhatsApp (`/whatsapp`) odpowiada przykładami bez LLM. Bez tego zwraca błąd tak jak strona. Usuń, gdy dodasz model |
+| `USER_LLM` | `on` | okno **Model AI** na stronie: odwiedzający podłącza własny model (nagłówki `X-LLM-*`, nic nie jest zapisywane na serwerze) |
+| `SPRAWDZTO_MODE` | nie ustawiaj | z `USER_LLM=on` symulator WhatsApp używa modelu podłączonego na stronie. `demo` daje odpowiedzi przykładowe bez żadnego modelu |
 | `GOOGLE_FACT_CHECK_API_KEY` | klucz Google Fact Check Tools (opcjonalnie) | dane z fact-checków |
 
-Na później, gdy włączycie model:
+Opcjonalnie model serwera (domyślny dla wszystkich, gdy odwiedzający nie poda swojego):
 
 | Zmienna | Wartość |
 |---|---|
@@ -158,8 +161,9 @@ Dalej tak jak w 5b, od `cd backend`.
 | Adres | Oczekiwany wynik |
 |---|---|
 | `https://<projekt>.vercel.app/api/health` | `{"status":"ok"}` (sprawdza też połączenie z bazą) |
-| `https://<projekt>.vercel.app/` | strona; „Sprawdź” daje komunikat o błędzie, bo LLM jest wyłączony |
-| `https://<projekt>.vercel.app/whatsapp` | symulator; przy `SPRAWDZTO_MODE=demo` odpowiada przykładem |
+| `https://<projekt>.vercel.app/api/llm/status` | `"user_config": true` i lista dostawców |
+| `https://<projekt>.vercel.app/` | strona z banerem „Podłącz model AI”; po podłączeniu modelu (**Testuj połączenie** pokazuje ✓) „Sprawdź” daje wynik |
+| `https://<projekt>.vercel.app/whatsapp` | symulator; używa modelu podłączonego na stronie |
 | `https://<projekt>.vercel.app/admin` | logowanie kontem z kroku 5; w dzienniku widać zapytania ze strony i WhatsAppa |
 
 Logi backendu są w zakładce **Logs** projektu: każdy etap sprawdzania i błędy.
@@ -176,6 +180,9 @@ Logi backendu są w zakładce **Logs** projektu: każdy etap sprawdzania i błę
 | Lista źródeł jest pusta | nie wykonano `seed-sources` |
 | 404 na `/admin/...` po odświeżeniu | build bez `vercel.json` (zły Root Directory) |
 | Build nie widzi repo | plan Hobby a prywatne repo organizacji (krok 1) |
+| Brak przycisku **Model AI** i banera | brak `USER_LLM=on` albo nie było redeployu |
+| „Model przekroczył limit zapytań” | model ma za niski limit na minutę: potrzeba min. 15, najlepiej ok. 24 |
+| „Adres API modelu musi być publiczny” | podano adres lokalny (np. Ollama `localhost`): na Vercelu działa tylko publiczne API przez HTTPS |
 
 ## Ograniczenia funkcji Vercela (demo)
 

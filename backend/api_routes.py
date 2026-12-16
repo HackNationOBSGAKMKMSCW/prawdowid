@@ -17,7 +17,11 @@ from articleScraping.safe_http import is_public_address, resolve_host
 from articleScraping.url_validation import InvalidUrlError, validate_url
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
+from llm_override import error_kind
+from llm_override import use as use_user_llm
 from observability.context import current_request_id
+from user_llm import MESSAGES as LLM_MESSAGES
+from user_llm import UserLlmError, classify_llm_error, from_headers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["checks"])
@@ -54,6 +58,15 @@ async def _validate_public_url(url: str) -> str:
     if not addresses or not all(is_public_address(address) for address in addresses):
         raise ApiFailure(422, "unsafe_url", "The website address is not publicly accessible.")
     return canonical
+
+
+def _llm_failure(kind: str) -> ApiFailure | None:
+    """Błąd modelu (zły klucz, nieznany model, limit…) jako odpowiedź API z własnym kodem."""
+    classified = classify_llm_error(kind)
+    if classified is None:
+        return None
+    status, code = classified
+    return ApiFailure(status, code, LLM_MESSAGES[code])
 
 
 def _is_bare_url(text: str) -> bool:
@@ -95,6 +108,9 @@ async def check(
     journal = getattr(request.app.state, "journal", None)
     result_id = uuid4()
     journal_id: str | None = None
+    # Model użytkownika strony (nagłówki X-LLM-*, gdy USER_LLM=on): widoczny dla wszystkich
+    # etapów przez ContextVar, nigdy w os.environ ani w logach.
+    user_llm = await from_headers(request.headers)
     try:
         if semaphore.locked():
             raise ApiFailure(503, "analysis_busy", "The service is temporarily busy.") from None
@@ -122,7 +138,8 @@ async def check(
                         journal_id = None  # odmowa jest już zapisana w dzienniku
                         raise _refusal(decision.reason)
 
-            report = await verifier(input_text)
+            with use_user_llm(user_llm):
+                report = await verifier(input_text)
             check_response = to_check_response(
                 report,
                 result_id=str(result_id),
@@ -141,6 +158,9 @@ async def check(
         await _journal_failure(journal, journal_id, f"{exc.part}:{exc.kind}")
         if exc.kind.lower() == "timeout":
             raise ApiFailure(504, "analysis_timeout", "The analysis exceeded its time limit.") from None
+        llm_failure = _llm_failure(exc.kind)
+        if llm_failure is not None:
+            raise llm_failure from None
         raise ApiFailure(502, "analysis_failed", "The analysis could not be completed.") from None
     except InvalidVerificationResult:
         await _journal_failure(journal, journal_id, "invalid_analysis_result")
@@ -149,12 +169,16 @@ async def check(
         await _journal_failure(journal, journal_id, exc.code)
         raise
     except Exception as exc:  # noqa: BLE001 - keep provider details out of public responses
+        kind = error_kind(exc)
         logger.error(
             "analysis_failed request_id=%s error_type=%s",
             current_request_id(),
-            type(exc).__name__,
+            kind,
         )
         await _journal_failure(journal, journal_id, "analysis_failed")
+        llm_failure = _llm_failure(kind)
+        if llm_failure is not None:
+            raise llm_failure from None
         raise ApiFailure(502, "analysis_failed", "The analysis could not be completed.") from None
 
     if journal is not None and journal_id is not None:
@@ -215,7 +239,8 @@ async def report_check(result_id: UUID, body: ReportRequest, request: Request) -
 
 def install_error_handlers(app) -> None:
     @app.exception_handler(ApiFailure)
-    async def handle_api_failure(_request: Request, exc: ApiFailure) -> JSONResponse:
+    @app.exception_handler(UserLlmError)
+    async def handle_api_failure(_request: Request, exc: ApiFailure | UserLlmError) -> JSONResponse:
         body = ErrorResponse(
             error=ErrorDetail(code=exc.code, message=exc.message),
             request_id=current_request_id(),

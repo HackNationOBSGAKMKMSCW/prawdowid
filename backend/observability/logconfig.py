@@ -13,6 +13,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from llm_override import mask_secret
+
 from .context import current_request_id, stage_stack
 
 DEFAULT_LOG_FILE = Path(__file__).resolve().parents[1] / "logs" / "app.jsonl"
@@ -28,11 +30,15 @@ _SECRET_TEXT = (
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]+"), "Bearer ***"),
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{10,}"), "sk-***"),
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"), "AIza***"),
+    (re.compile(r"\bgsk_[A-Za-z0-9]{10,}"), "gsk_***"),
+    (re.compile(r"\bxai-[A-Za-z0-9]{10,}"), "xai-***"),
 )
 _RESERVED = ("ts", "level", "logger", "event", "message", "request_id", "stage", "exc")
 
 
 def mask_text(text: str) -> str:
+    # Klucz API, który użytkownik strony podał dla tego zapytania (dowolny format).
+    text = mask_secret(text)
     for pattern, replacement in _SECRET_TEXT:
         text = pattern.sub(replacement, text)
     return text if len(text) <= MAX_STRING else text[:MAX_STRING] + "…"

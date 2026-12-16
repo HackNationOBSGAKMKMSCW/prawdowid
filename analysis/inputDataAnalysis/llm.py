@@ -20,13 +20,15 @@ import openai
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 
-from .config import Settings, get_settings
+from .config import Settings, get_settings, user_settings
 
 try:
     from llm_compat import create_chat_completion, reasoning_effort
+    from llm_override import mask_secret
 except ImportError:  # analysis/ uruchomione bez backend/ na sys.path
     sys.path.append(str(Path(__file__).resolve().parents[2] / "backend"))
     from llm_compat import create_chat_completion, reasoning_effort
+    from llm_override import mask_secret
 
 log = logging.getLogger(__name__)
 
@@ -40,19 +42,25 @@ class LLMError(RuntimeError):
 
 
 _clients: dict[Settings, AsyncOpenAI] = {}
-_json_schema_unsupported = False
+# Endpointy (adres, model), które odrzuciły json_schema: osobno dla każdego, żeby błędny
+# model jednego użytkownika nie przełączał trybu pozostałym.
+_json_schema_unsupported: set[tuple[str, str]] = set()
+
+
+def _new_client(settings: Settings) -> AsyncOpenAI:
+    return AsyncOpenAI(
+        api_key=settings.api_key,
+        base_url=settings.base_url,
+        timeout=settings.timeout,
+        max_retries=settings.max_retries,
+    )
 
 
 def _client(settings: Settings) -> AsyncOpenAI:
     # Klient HTTP jest związany z pętlą zdarzeń; synchroniczne analyze() zamyka go po każdym
     # asyncio.run przez reset_clients().
     if settings not in _clients:
-        _clients[settings] = AsyncOpenAI(
-            api_key=settings.api_key,
-            base_url=settings.base_url,
-            timeout=settings.timeout,
-            max_retries=settings.max_retries,
-        )
+        _clients[settings] = _new_client(settings)
     return _clients[settings]
 
 
@@ -110,10 +118,27 @@ async def structured_call(
     *,
     settings: Settings | None = None,
 ) -> T:
-    """Wywołuje LLM i zwraca odpowiedź zwalidowaną jako ``schema``."""
+    """Wywołuje LLM i zwraca odpowiedź zwalidowaną jako ``schema``.
+
+    Model użytkownika strony (``user_settings``) dostaje klienta tylko na to wywołanie:
+    jego klucz nie zostaje w ``_clients`` po zakończeniu zapytania.
+    """
+    per_call = settings is None and (settings := user_settings()) is not None
     settings = settings or get_settings()
-    client = _client(settings)
+    if not per_call:
+        return await _structured_call(system, user, schema, settings, _client(settings))
+    client = _new_client(settings)
+    try:
+        return await _structured_call(system, user, schema, settings, client)
+    finally:
+        await client.close()
+
+
+async def _structured_call(
+    system: str, user: str, schema: type[T], settings: Settings, client: AsyncOpenAI
+) -> T:
     json_schema = inline_schema(schema)
+    endpoint = (settings.base_url, settings.model)
 
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system},
@@ -121,8 +146,7 @@ async def structured_call(
     ]
 
     async def send(msgs: list[dict[str, str]]) -> str:
-        global _json_schema_unsupported
-        if not _json_schema_unsupported:
+        if endpoint not in _json_schema_unsupported:
             try:
                 resp = await create_chat_completion(
                     client,
@@ -138,7 +162,7 @@ async def structured_call(
                 return resp.choices[0].message.content or ""
             except openai.BadRequestError as exc:
                 log.warning("Endpoint odrzucił json_schema (%s); przechodzę na json_object.", exc)
-                _json_schema_unsupported = True
+                _json_schema_unsupported.add(endpoint)
         fallback = [
             {
                 "role": "system",
@@ -163,7 +187,7 @@ async def structured_call(
         try:
             content = await send(messages)
         except openai.APIError as exc:
-            raise LLMError(f"Błąd wywołania LLM: {exc}") from exc
+            raise LLMError(mask_secret(f"Błąd wywołania LLM: {exc}")) from exc
         try:
             return schema.model_validate_json(_extract_json(content))
         except ValidationError as exc:

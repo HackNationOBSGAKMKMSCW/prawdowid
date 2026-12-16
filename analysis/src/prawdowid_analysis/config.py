@@ -12,7 +12,7 @@ i werdykt idą wtedy przez ten sam model.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -78,7 +78,7 @@ class Settings:
         Starsze nazwy `OPENAI_*` / `LLM_MODEL` są akceptowane jako zapasowe.
         """
         load_environment(env_file, backend_env_file)
-        return cls(
+        settings = cls(
             api_key=_env("FREELLM_API_KEY", "OPENAI_API_KEY"),
             base_url=_env("FREELLM_BASE_URL", "OPENAI_BASE_URL"),
             model=_env("FREELLM_MODEL", "LLM_MODEL", default=DEFAULT_MODEL) or DEFAULT_MODEL,
@@ -94,8 +94,28 @@ class Settings:
                 ),
             ),
         )
+        return _with_user_llm(settings)
+
+
+def _user_llm():
+    """Model podany przez użytkownika strony dla tego zapytania (backend: ``X-LLM-*``)."""
+    try:
+        from llm_override import current
+    except ImportError:  # analysis/ uruchomione bez backend/ na sys.path
+        return None
+    return current()
+
+
+def _with_user_llm(settings: Settings) -> Settings:
+    user = _user_llm()
+    if user is None:
+        return settings
+    return replace(settings, api_key=user.client_api_key, base_url=user.base_url, model=user.model)
 
 
 def backend_model() -> str:
     """Model, którego użyje backend/textAnalysis (czyta tylko FREELLM_MODEL)."""
+    user = _user_llm()
+    if user is not None:
+        return user.model
     return _env("FREELLM_MODEL", default=DEFAULT_MODEL) or DEFAULT_MODEL

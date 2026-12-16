@@ -23,9 +23,11 @@ from api_store import PostgresStore
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from llm_routes import router as llm_router
 from observability.middleware import ObservabilityMiddleware
 from public_sources import router as trusted_sources_router
 from request_limits import RequestSizeLimitMiddleware
+from user_llm import HEADERS as USER_LLM_HEADERS
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -159,6 +161,7 @@ def create_app(
     app.state.check_semaphore = asyncio.Semaphore(max_concurrent_checks)
     app.include_router(router)
     app.include_router(trusted_sources_router)
+    app.include_router(llm_router)  # okno „Podłącz model AI” (USER_LLM=on)
     app.state.journal = None
     panel_monitor = monitor
     if _admin_panel_enabled(admin_panel):
@@ -189,7 +192,7 @@ def create_app(
         allow_origins=_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Request-ID"],
+        allow_headers=["Content-Type", "X-Request-ID", *USER_LLM_HEADERS],
         expose_headers=["X-Request-ID"],
     )
     app.add_middleware(

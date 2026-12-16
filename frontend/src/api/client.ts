@@ -1,3 +1,4 @@
+import { type LlmConfig, type LlmErrorCode, llmHeaders } from '../lib/llmConfig.ts';
 import { mockCheck, type Scenario } from './mock.ts';
 import type { CheckResponse } from './types.ts';
 
@@ -29,6 +30,8 @@ export type ApiErrorCode =
   | 'storage_unavailable'
   | 'analysis_timeout'
   | 'internal_error'
+  // własny model użytkownika (okno „Podłącz model AI”)
+  | LlmErrorCode
   | 'network'
   | 'timeout'
   | 'unknown';
@@ -64,7 +67,15 @@ async function errorFrom(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message, requestId);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * `llm`: dołącza nagłówki `X-LLM-*` z zapisanym modelem użytkownika (tylko zapytania, które
+ * wołają model — klucz nie leci do innych endpointów); obiekt = ten model zamiast zapisanego.
+ */
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  llm: boolean | LlmConfig = false,
+): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -72,6 +83,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         Accept: 'application/json',
+        ...(llm ? llmHeaders(llm === true ? undefined : llm) : {}),
         ...init?.headers,
       },
     });
@@ -103,8 +115,8 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-/** Limit `text` w `GET /api/check` (backend: `max_length=20_000`). */
-export const MAX_TEXT_LENGTH = 20_000;
+/** Limit `text` w `GET /api/check` (backend: `max_length=15_000`). */
+export const MAX_TEXT_LENGTH = 15_000;
 
 /** Sprawdza wiadomość albo link. */
 export function checkMessage(text: string, options: CheckOptions = {}): Promise<CheckResponse> {
@@ -115,10 +127,11 @@ export function checkMessage(text: string, options: CheckOptions = {}): Promise<
     return Promise.reject(new ApiError(422, 'request_too_large', 'Wiadomość jest za długa.'));
   }
   const query = new URLSearchParams({ text });
-  return request<CheckResponse>(`/check?${query.toString()}`, {
-    method: 'GET',
-    signal: withTimeout(options.signal, CHECK_TIMEOUT_MS),
-  });
+  return request<CheckResponse>(
+    `/check?${query.toString()}`,
+    { method: 'GET', signal: withTimeout(options.signal, CHECK_TIMEOUT_MS) },
+    true,
+  );
 }
 
 function isDemoId(id?: string): boolean {
@@ -178,4 +191,88 @@ export interface TrustedSource {
 export async function listTrustedSources(signal?: AbortSignal): Promise<TrustedSource[] | null> {
   if (API_MODE === 'mock') return null;
   return request<TrustedSource[]>('/trusted-sources', { signal: withTimeout(signal, 10_000) });
+}
+
+// ── własny model AI (okno „Podłącz model AI”) ───────────────────────────────
+
+/** Dostawca z listy w oknie (`backend/user_llm.py: PRESETS`). */
+export interface LlmPreset {
+  id: string;
+  label: string;
+  base_url: string;
+  default_model: string;
+  models: string[];
+  key_url: string;
+  key_required: boolean;
+  note: string;
+}
+
+export interface LlmStatus {
+  /** Czy serwer pozwala podać własny model (`USER_LLM=on`). */
+  user_config: boolean;
+  /** Czy serwer ma własny model (bez niego trzeba podać swój). */
+  server_configured: boolean;
+  /** `http://` i adresy lokalne (Ollama przy backendzie na tym samym komputerze). */
+  allow_private: boolean;
+  /** Zalecany limit zapytań na minutę modelu. */
+  recommended_rpm: { min: number; best: number };
+  presets: LlmPreset[];
+}
+
+const LLM_OFF: LlmStatus = {
+  user_config: false,
+  server_configured: true,
+  allow_private: false,
+  recommended_rpm: { min: 15, best: 24 },
+  presets: [],
+};
+
+/** `GET /api/llm/status`; w trybie mock i przy błędzie funkcja jest wyłączona. */
+export async function fetchLlmStatus(signal?: AbortSignal): Promise<LlmStatus> {
+  if (API_MODE === 'mock') return LLM_OFF;
+  try {
+    return await request<LlmStatus>('/llm/status', { signal: withTimeout(signal, 10_000) });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return LLM_OFF;
+  }
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  /** Kod problemu (`llm_auth_failed`, `llm_no_json`…), gdy `ok` = false. */
+  code: string | null;
+  latency_ms: number;
+  model?: string;
+}
+
+/** `POST /api/llm/test`: jedno małe zapytanie do modelu z `config`. */
+export async function testLlm(config: LlmConfig, signal?: AbortSignal): Promise<LlmTestResult> {
+  try {
+    return await request<LlmTestResult>(
+      '/llm/test',
+      { method: 'POST', signal: withTimeout(signal, 40_000) },
+      config,
+    );
+  } catch (err) {
+    if (err instanceof ApiError) return { ok: false, code: err.code, latency_ms: 0 };
+    throw err;
+  }
+}
+
+/** `POST /api/llm/models`: modele zgłaszane przez dostawcę z `config`. */
+export async function listLlmModels(
+  config: LlmConfig,
+  signal?: AbortSignal,
+): Promise<{ models: string[]; code: string | null }> {
+  try {
+    return await request<{ models: string[]; code: string | null }>(
+      '/llm/models',
+      { method: 'POST', signal: withTimeout(signal, 25_000) },
+      config,
+    );
+  } catch (err) {
+    if (err instanceof ApiError) return { models: [], code: err.code };
+    throw err;
+  }
 }

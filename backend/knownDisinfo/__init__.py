@@ -15,6 +15,7 @@ import time
 from typing import Any
 
 import observability
+from llm_override import mask_secret
 
 from .matching import JsonLLM, OpenAIJsonLLM, check
 from .mcp import EUvsDisinfoMcp, McpError
@@ -51,7 +52,7 @@ async def run(
     except Exception as exc:  # noqa: BLE001 - reported in the result, never raised
         result = DisinfoCheck(
             status="error",
-            warnings=[f"{type(exc).__name__}: {exc}"[:300]],
+            warnings=[mask_secret(f"{type(exc).__name__}: {exc}")[:300]],
             duration_ms=int((time.perf_counter() - started) * 1000),
         )
     finally:

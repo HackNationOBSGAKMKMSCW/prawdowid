@@ -11,7 +11,11 @@ wymaga zmian w kodzie. Na Vercelu każda nowa instancja uczy się od nowa, dlate
 znanego modelu lepiej od razu ustawić ``LLM_REASONING_EFFORT`` (np. ``low``).
 
 ``LLM_REASONING_EFFORT`` ustawia wysyłaną wartość: ``none`` (domyślnie), ``minimal``,
-``low``, ``medium``, ``high``; pusta albo ``off`` w ogóle jej nie wysyła.
+``low``, ``medium``, ``high``; pusta albo ``off`` w ogóle jej nie wysyła. Model podany przez
+użytkownika strony (``llm_override``) może mieć własny poziom.
+
+Wyuczone odrzucenia są zapamiętywane per endpoint (adres API + model): ten sam model
+u różnych dostawców może przyjmować inne parametry.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import os
 from typing import Any
 
 import openai
+from llm_override import current as current_user_llm
 
 log = logging.getLogger(__name__)
 
@@ -28,14 +33,26 @@ log = logging.getLogger(__name__)
 OPTIONAL_PARAMS = ("reasoning_effort", "temperature")
 # Kolejne, coraz wyższe poziomy rozumowania do wypróbowania, gdy model odrzuca niższy.
 _EFFORT_LADDER = ("none", "minimal", "low")
-_rejected: set[tuple[str, str]] = set()
-_effort_override: dict[str, str] = {}
+# Klucz endpointu: (adres API, model).
+_rejected: set[tuple[tuple[str, str], str]] = set()
+_effort_override: dict[tuple[str, str], str] = {}
 
 
 def reasoning_effort() -> str | None:
-    """Wartość ``reasoning_effort`` z ``LLM_REASONING_EFFORT`` (``None``: nie wysyłaj)."""
-    value = os.getenv("LLM_REASONING_EFFORT", "none").strip().lower()
+    """Wartość ``reasoning_effort`` z ``LLM_REASONING_EFFORT`` (``None``: nie wysyłaj).
+
+    Model użytkownika z własnym poziomem (``X-LLM-Reasoning-Effort``) ma pierwszeństwo.
+    """
+    user = current_user_llm()
+    if user is not None and user.reasoning_effort:
+        value = user.reasoning_effort
+    else:
+        value = os.getenv("LLM_REASONING_EFFORT", "none").strip().lower()
     return None if value in {"", "off"} else value
+
+
+def _endpoint(client: Any, model: str) -> tuple[str, str]:
+    return (str(getattr(client, "base_url", "") or "").rstrip("/"), model)
 
 
 def _rejected_param(exc: openai.BadRequestError, kwargs: dict[str, Any]) -> str | None:
@@ -67,7 +84,8 @@ def _next_effort(current: Any) -> str | None:
 async def create_chat_completion(client: Any, **kwargs: Any) -> Any:
     """``client.chat.completions.create`` bez parametrów, których model nie obsługuje."""
     model = str(kwargs.get("model") or "")
-    requested, override = kwargs.get("reasoning_effort"), _effort_override.get(model)
+    endpoint = _endpoint(client, model)
+    requested, override = kwargs.get("reasoning_effort"), _effort_override.get(endpoint)
     # Tylko w górę: jawnie wyższy poziom (np. LLM_REASONING_EFFORT=high) zostaje.
     if (
         requested in _EFFORT_LADDER
@@ -76,7 +94,7 @@ async def create_chat_completion(client: Any, **kwargs: Any) -> Any:
     ):
         kwargs["reasoning_effort"] = override
     for name in OPTIONAL_PARAMS:
-        if kwargs.get(name) is None or (model, name) in _rejected:
+        if kwargs.get(name) is None or (endpoint, name) in _rejected:
             kwargs.pop(name, None)
     while True:
         try:
@@ -86,7 +104,7 @@ async def create_chat_completion(client: Any, **kwargs: Any) -> Any:
             if name is None:
                 raise
             if name == "reasoning_effort" and (effort := _next_effort(kwargs[name])):
-                _effort_override[model] = effort
+                _effort_override[endpoint] = effort
                 log.warning(
                     "llm_param_unsupported model=%s reasoning_effort=%s: ponawiam z %s",
                     model,
@@ -95,6 +113,6 @@ async def create_chat_completion(client: Any, **kwargs: Any) -> Any:
                 )
                 kwargs[name] = effort
                 continue
-            _rejected.add((model, name))
+            _rejected.add((endpoint, name))
             kwargs.pop(name)
             log.warning("llm_param_unsupported model=%s param=%s: ponawiam bez niego", model, name)

@@ -1,5 +1,6 @@
 import type { ApiErrorCode } from '../api/client.ts';
 import { type FailureInfo, useChecker, type StateKind } from '../lib/checker.ts';
+import { useLlm } from '../lib/llm.ts';
 
 interface StateContent {
   icon: string;
@@ -7,9 +8,92 @@ interface StateContent {
   title: string;
   body: string;
   action: string;
-  /** `edit` wraca do formularza z treścią (trzeba ją poprawić), `retry` ponawia sprawdzenie. */
-  then?: 'edit' | 'retry';
+  /**
+   * `edit` wraca do formularza z treścią (trzeba ją poprawić), `retry` ponawia sprawdzenie,
+   * `llm` otwiera okno modelu AI i po zapisaniu ponawia sprawdzenie.
+   */
+  then?: 'edit' | 'retry' | 'llm';
+  /** Dodatkowy przycisk „Zmień ustawienia modelu” (błąd po stronie modelu AI). */
+  llmSettings?: boolean;
 }
+
+const LLM_ACTION = 'Zmień ustawienia modelu';
+
+/** Błędy modelu AI podłączonego przez użytkownika (albo brak modelu). */
+const LLM_FAILURES: Partial<Record<ApiErrorCode, StateContent>> = {
+  llm_not_configured: {
+    icon: '!',
+    tone: 'info',
+    title: 'Podłącz model AI',
+    body: 'Ta wersja demo nie ma własnego modelu językowego. Podłącz model, do którego masz dostęp — wystarczy klucz API od dostawcy.',
+    action: 'Podłącz model AI',
+    then: 'llm',
+  },
+  llm_auth_failed: {
+    icon: '!',
+    tone: 'warning',
+    title: 'Dostawca odrzucił klucz API',
+    body: 'Sprawdź, czy klucz jest poprawny, aktywny i ma dostęp do wybranego modelu.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  llm_model_not_found: {
+    icon: '?',
+    tone: 'warning',
+    title: 'Dostawca nie zna tego modelu',
+    body: 'Wybierz model z listy dostawcy w ustawieniach modelu AI.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  llm_rate_limited: {
+    icon: '…',
+    tone: 'warning',
+    title: 'Model przekroczył limit zapytań',
+    body: 'Sprawdzanie wysyła wiele zapytań w krótkim czasie. Odczekaj minutę albo wybierz model z limitem co najmniej 15 zapytań na minutę (najlepiej ok. 24).',
+    action: 'Spróbuj jeszcze raz',
+    llmSettings: true,
+  },
+  llm_unreachable: {
+    icon: '!',
+    tone: 'warning',
+    title: 'Nie możemy połączyć się z modelem',
+    body: 'Adres API modelu nie odpowiada. Sprawdź go w ustawieniach zaawansowanych.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  llm_unsafe_url: {
+    icon: '!',
+    tone: 'warning',
+    title: 'Ten adres API nie jest publiczny',
+    body: 'Serwer łączy się tylko z publicznymi adresami API. Lokalny model (np. Ollama) działa, gdy aplikacja jest uruchomiona na tym samym komputerze.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  invalid_llm_config: {
+    icon: '?',
+    tone: 'warning',
+    title: 'Ustawienia modelu są niepoprawne',
+    body: 'Sprawdź adres API, nazwę modelu i klucz.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  llm_bad_request: {
+    icon: '!',
+    tone: 'warning',
+    title: 'Model odrzucił zapytanie',
+    body: 'Wybrany model nie obsługuje zapytań aplikacji. Spróbuj innego modelu.',
+    action: LLM_ACTION,
+    then: 'llm',
+  },
+  llm_provider_error: {
+    icon: '!',
+    tone: 'warning',
+    title: 'Dostawca modelu zwrócił błąd',
+    body: 'To problem po stronie dostawcy modelu. Spróbuj jeszcze raz za chwilę.',
+    action: 'Spróbuj jeszcze raz',
+    llmSettings: true,
+  },
+};
 
 const LINK_ACTION = 'Popraw wiadomość';
 
@@ -43,7 +127,7 @@ const FAILURES: Partial<Record<ApiErrorCode, StateContent>> = {
     icon: '…',
     tone: 'info',
     title: 'Ta wiadomość jest za długa',
-    body: 'Wklej najważniejszy fragment — najwyżej 20 000 znaków.',
+    body: 'Wklej najważniejszy fragment — najwyżej 15 000 znaków.',
     action: 'Skróć wiadomość',
     then: 'edit',
   },
@@ -99,6 +183,7 @@ const FAILURES: Partial<Record<ApiErrorCode, StateContent>> = {
     body: 'Nie możemy połączyć się z serwisem Sprawdź.To. Sprawdź internet i spróbuj ponownie.',
     action: 'Spróbuj jeszcze raz',
   },
+  ...LLM_FAILURES,
 };
 
 const CONTENT: Record<StateKind, StateContent> = {
@@ -127,10 +212,15 @@ const CONTENT: Record<StateKind, StateContent> = {
 
 export default function StateScreen({ kind, failure }: { kind: StateKind; failure?: FailureInfo }) {
   const { goStart, retry } = useChecker();
-  const content = (kind === 'failure' && failure && FAILURES[failure.code]) || CONTENT[kind];
+  const llm = useLlm();
+  const matched = (kind === 'failure' && failure && FAILURES[failure.code]) || CONTENT[kind];
+  // Model serwera (bez okna „Model AI”): użytkownik nic nie zmieni, zostaje ogólny komunikat.
+  const content = matched.then === 'llm' && !llm.available ? CONTENT.failure : matched;
+  const openLlm = () => llm.openDialog(failure?.code === 'llm_not_configured' ? 'needed' : 'error', retry);
 
   const onAction = () => {
-    if (kind === 'clarify' || content.then === 'edit') goStart(false);
+    if (content.then === 'llm') openLlm();
+    else if (kind === 'clarify' || content.then === 'edit') goStart(false);
     else if (kind === 'out_of_scope') goStart(true);
     else retry();
   };
@@ -151,6 +241,11 @@ export default function StateScreen({ kind, failure }: { kind: StateKind; failur
       >
         {content.action}
       </button>
+      {content.llmSettings && llm.available && (
+        <button type="button" className="btn-secondary btn-primary--block" onClick={openLlm}>
+          {LLM_ACTION}
+        </button>
+      )}
       <span className="note">To nie jest ocena Twojej wiadomości.</span>
       {kind === 'failure' && failure?.requestId && (
         <span className="note note--muted">

@@ -24,6 +24,9 @@ of exact browser origins. The deployment template is [`../render.yaml`](../rende
 | `GET` | `/api/health` | Readiness check, including PostgreSQL connectivity. |
 | `GET` | `/api/trusted-sources` | Enabled trusted sources from the `trusted_sources` table (edited in the admin panel), public fields only (`id`, `name`, `url`, `trust`, `topics`, `description`). Refreshed every minute; never the code list: without the database `503 sources_unavailable`. |
 | `GET` | `/api/trusted-sources/{source_id}` | One enabled trusted source (404 for unknown or disabled, 503 without the database). |
+| `GET` | `/api/llm/status` | Whether visitors may bring their own model (`USER_LLM`), whether the server has one, provider presets. See [User model](#user-model-x-llm-headers). |
+| `POST` | `/api/llm/test` | One small request to the model from the `X-LLM-*` headers: `{ok, code, latency_ms, model}`. |
+| `POST` | `/api/llm/models` | Model ids reported by the provider (`GET /models`): `{models, code}`. |
 | `*` | `/api/admin/...` | Admin panel API (sign-in required), see [Admin panel](#admin-panel-apiadmin). |
 | `GET` | `/docs` | Interactive OpenAPI documentation. |
 | `GET` | `/redoc` | ReDoc API documentation. |
@@ -136,6 +139,34 @@ The trusted-source router is mounted by the standalone WhatsApp adapter
 
 `WHATSAPP_ENABLED=false` removes them from `server:app`.
 
+## User model (`X-LLM-*` headers)
+
+With `USER_LLM=on` a visitor can connect any OpenAI-compatible model in the site's
+"Model AI" dialog (the demo has no server key). The browser keeps the settings
+(`sessionStorage`, or `localStorage` with "remember on this device") and sends them
+as headers with `GET /api/check`, `POST /api/whatsapp/webhook` and `/api/llm/*`:
+
+| Header | Value |
+| --- | --- |
+| `X-LLM-Base-URL` | Provider API, e.g. `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `X-LLM-Model` | Model name (`[A-Za-z0-9._:/@+-]`, max 128) |
+| `X-LLM-API-Key` | Provider key (optional for local servers) |
+| `X-LLM-Reasoning-Effort` | Optional: `off`, `none`, `minimal`, `low`, `medium`, `high` |
+
+- Headers, not the query string: the access log records query strings.
+- The config lives in a `ContextVar` for that request only (`backend/llm_override.py`),
+  never in `os.environ`; every stage (claims, known disinformation, input analysis,
+  verdict) uses it instead of `FREELLM_*`. Nothing is stored server-side.
+- The base URL must be `https://` and resolve to public addresses (SSRF guard);
+  `USER_LLM_ALLOW_PRIVATE=true` allows `http://` and private hosts for a local backend.
+- The key is masked in every log record (`observability/logconfig.py`) and in stage
+  error messages; provider messages never reach API responses.
+- One check sends many model requests in a short time (stages in parallel, a verdict
+  per claim with `VERDICT_CONCURRENCY=3`, retries): the model needs a limit of at least
+  15 requests per minute, ideally about 24.
+- With `USER_LLM=off` (default) the headers are ignored and `/api/llm/test|models`
+  return `403 user_llm_disabled`.
+
 ## Admin panel (`/api/admin`)
 
 `server:app` also serves the admin panel API (`admin.api.mount_admin`), so the
@@ -186,13 +217,18 @@ to public launch traffic.
 
 | Status | Codes |
 | --- | --- |
-| `403` | `user_blocked` |
+| `403` | `user_blocked`, `user_llm_disabled` |
 | `404` | `result_not_found` |
 | `413` | `request_too_large` |
-| `422` | `invalid_request`, `invalid_url`, `unsafe_url`, `url_unavailable`, `request_refused` |
-| `502` | `analysis_failed`, `invalid_analysis_result` |
-| `503` | `analysis_busy`, `storage_unavailable` |
+| `422` | `invalid_request`, `invalid_url`, `unsafe_url`, `url_unavailable`, `request_refused`, `invalid_llm_config`, `llm_unsafe_url` |
+| `429` | `llm_rate_limited` |
+| `502` | `analysis_failed`, `invalid_analysis_result`, `llm_auth_failed`, `llm_model_not_found`, `llm_unreachable`, `llm_bad_request`, `llm_provider_error` |
+| `503` | `analysis_busy`, `storage_unavailable`, `llm_not_configured` |
 | `504` | `analysis_timeout` |
+
+The `llm_*` codes come from the model client's error (`AuthenticationError`,
+`NotFoundError`, `RateLimitError`, ...) in the failing stage, for the server's model
+and a user's model alike; `llm_not_configured` means there is no model at all.
 
 `X-Request-ID` is returned for correlation. Submitted text, comments, full URLs,
 credentials, and raw analysis results are not written to standard request logs

@@ -4,6 +4,7 @@ import { checkHealth } from '../api/client.ts';
 import { WHATSAPP_NUMBER } from '../content/sources.ts';
 import { VERDICT_ORDER, VERDICTS } from '../content/verdicts.ts';
 import { useChecker } from '../lib/checker.ts';
+import { useLlm } from '../lib/llm.ts';
 import { groupExamples, useTrustedSourceGroups } from '../lib/trustedSources.ts';
 
 const STEPS = [
@@ -25,19 +26,27 @@ function useServerUp(): boolean | null {
 
 export default function StartScreen() {
   const { input, setInput, error, run } = useChecker();
+  const llm = useLlm();
   const serverUp = useServerUp();
   const sources = useTrustedSourceGroups();
 
+  // Bez modelu (serwer go nie ma, użytkownik nie podłączył) „Sprawdź” otwiera okno modelu,
+  // a po zapisaniu sprawdzanie startuje samo.
+  const submit = () => {
+    if (llm.missing && input.trim()) llm.openDialog('needed', () => run());
+    else run();
+  };
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    run();
+    submit();
   };
 
   // Ctrl/Cmd + Enter wysyła formularz, sam Enter dodaje nową linię.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      run();
+      submit();
     }
   };
 
@@ -55,6 +64,22 @@ export default function StartScreen() {
           Serwer sprawdzania jest teraz niedostępny. Możesz wpisać wiadomość, ale wynik może się nie
           pojawić — spróbuj za kilka minut.
         </p>
+      )}
+
+      {llm.missing && (
+        <div className="llm-banner" role="status">
+          <p className="llm-banner__text">
+            <strong>Podłącz model AI, do którego masz dostęp.</strong> Ta wersja demo nie ma
+            własnego modelu — wystarczy klucz API od dostawcy, np. Google Gemini lub OpenAI.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary llm-banner__button"
+            onClick={() => llm.openDialog('needed')}
+          >
+            Podłącz model AI
+          </button>
+        </div>
       )}
 
       <form className="check-form" onSubmit={onSubmit} noValidate>

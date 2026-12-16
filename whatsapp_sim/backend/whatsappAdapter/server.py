@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, Body, FastAPI, HTTPException
+from fastapi import APIRouter, Body, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from llm_override import UserLlm
+from llm_override import use as use_user_llm
 from observability import ObservabilityMiddleware
 from pydantic import ValidationError
 from trustedSources.api import router as trusted_sources_router
@@ -79,18 +81,31 @@ def create_router(bot: SprawdzToBot | None = None, *, monitor: Any = None) -> AP
 
     @router.post("/webhook", response_model=None)
     async def webhook(
+        request: Request,
         payload: dict[str, Any] = Body(...),  # noqa: B008
         stream: bool = False,
     ) -> dict[str, Any] | StreamingResponse:
         _validate_payload(payload)
+        user_llm = await _user_llm(request)
         active = current_bot()
         if stream:
             return StreamingResponse(
-                _stream_events(active, payload), media_type="application/x-ndjson"
+                _stream_events(active, payload, user_llm), media_type="application/x-ndjson"
             )
-        return {"messages": await active.handle_webhook(payload)}
+        with use_user_llm(user_llm):
+            return {"messages": await active.handle_webhook(payload)}
 
     return router
+
+
+async def _user_llm(request: Request) -> UserLlm | None:
+    """Model podany przez użytkownika strony (``X-LLM-*``, gdy ``USER_LLM=on``)."""
+    from user_llm import UserLlmError, from_headers
+
+    try:
+        return await from_headers(request.headers)
+    except UserLlmError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from None
 
 
 def _validate_payload(payload: dict[str, Any]) -> None:
@@ -156,7 +171,9 @@ async def _warm_trusted_sources() -> None:
         logger.exception("trusted source warm-up failed")
 
 
-async def _stream_events(bot: SprawdzToBot, payload: dict[str, Any]) -> AsyncIterator[str]:
+async def _stream_events(
+    bot: SprawdzToBot, payload: dict[str, Any], user_llm: UserLlm | None = None
+) -> AsyncIterator[str]:
     """Yield NDJSON events: ``status`` lines while checking, then ``messages``.
 
     Status lines are a simulator feature; on real WhatsApp they would be sent
@@ -170,7 +187,9 @@ async def _stream_events(bot: SprawdzToBot, payload: dict[str, Any]) -> AsyncIte
 
     async def run() -> None:
         try:
-            messages = await bot.handle_webhook(payload, status=status)
+            # Ustawiany w zadaniu: generator odpowiedzi nie musi działać w kontekście endpointu.
+            with use_user_llm(user_llm):
+                messages = await bot.handle_webhook(payload, status=status)
             await queue.put({"type": "messages", "messages": messages})
         except Exception as exc:  # noqa: BLE001 - reported to the client as an event
             await queue.put({"type": "error", "detail": type(exc).__name__})

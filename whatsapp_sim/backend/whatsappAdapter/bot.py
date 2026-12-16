@@ -80,8 +80,20 @@ UNSUPPORTED_TEXT = (
 TIMEOUT_TEXT = "Sprawdzanie trwa zbyt długo. Spróbuj ponownie za chwilę."
 NOT_CONFIGURED_TEXT = (
     "Serwer SprawdzTo nie ma skonfigurowanego modelu językowego.\n"
-    "_Ustaw FREELLM_API_KEY w backend/.env albo uruchom adapter w trybie demo (--demo)._"
+    "_Podłącz własny model przyciskiem *Model AI* w nagłówku strony, ustaw FREELLM_API_KEY "
+    "w backend/.env albo uruchom adapter w trybie demo (--demo)._"
 )
+# Błędy modelu podanego przez użytkownika (kody jak w /api/check, user_llm.classify_llm_error).
+LLM_FAILURE_TEXTS = {
+    "llm_auth_failed": "Dostawca modelu odrzucił klucz API. Sprawdź klucz w ustawieniach "
+    "*Model AI* na stronie.",
+    "llm_model_not_found": "Dostawca nie zna tego modelu. Wybierz inny model w ustawieniach "
+    "*Model AI* na stronie.",
+    "llm_rate_limited": "Model przekroczył limit zapytań na minutę. Odczekaj chwilę albo "
+    "wybierz model z wyższym limitem (min. 15, najlepiej ok. 24 zapytań na minutę).",
+    "llm_unreachable": "Nie mogę połączyć się z API modelu. Sprawdź adres w ustawieniach "
+    "*Model AI* na stronie.",
+}
 ANALYSIS_FAILED_TEXT = "Nie udało mi się przeanalizować tej wiadomości. Spróbuj ponownie za chwilę."
 FORWARDED_NOTE = (
     "_To wiadomość przekazana dalej. Łańcuszki to częste źródło dezinformacji — "
@@ -321,6 +333,17 @@ class SprawdzToBot:
         return replies
 
 
+def _llm_failure_text(kind: str) -> tuple[str, str] | None:
+    try:
+        from user_llm import classify_llm_error
+    except ImportError:  # adapter bez backend/ na sys.path
+        return None
+    classified = classify_llm_error(kind)
+    if classified is None or classified[1] not in LLM_FAILURE_TEXTS:
+        return None
+    return LLM_FAILURE_TEXTS[classified[1]], classified[1]
+
+
 def _verification_failure(exc: Exception) -> tuple[str, str]:
     """Reply and admin error code for a failure, the same cases as ``/api/check``."""
     name = type(exc).__name__
@@ -338,6 +361,9 @@ def _verification_failure(exc: Exception) -> tuple[str, str]:
             return TIMEOUT_TEXT, "timeout"
         if kind == "AnalysisConfigurationError":
             return NOT_CONFIGURED_TEXT, "not_configured"
+        llm_text = _llm_failure_text(kind)
+        if llm_text is not None:
+            return llm_text
         return ANALYSIS_FAILED_TEXT, f"analysis_failed:{getattr(exc, 'part', name)}"
     print(f"[whatsappAdapter] Błąd: {name}.", flush=True)
     log_abstain("pipeline_error", channel="whatsapp", error=name)
