@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ApiError, checkMessage, type ApiErrorCode } from '../api/client.ts';
+import { API_MODE, ApiError, checkMessage, type ApiErrorCode, type LLMConfig } from '../api/client.ts';
 import type { Scenario } from '../api/mock.ts';
 import type { CheckResult } from '../api/types.ts';
 
@@ -29,6 +29,11 @@ export interface Checker {
   retry: () => void;
   /** Wraca do formularza; `clear` czyści pole. */
   goStart: (clear: boolean) => void;
+  llmConfig: LLMConfig | null;
+  llmSettingsOpen: boolean;
+  openLlmSettings: () => void;
+  closeLlmSettings: () => void;
+  saveLlmConfig: (config: LLMConfig) => void;
 }
 
 /** Stan sprawdzania wiadomości: ekran startowy → sprawdzanie → wynik albo komunikat. */
@@ -36,8 +41,11 @@ export function useCheckerState(): Checker {
   const [screen, setScreen] = useState<Screen>({ name: 'start' });
   const [input, setInputValue] = useState('');
   const [error, setError] = useState(false);
+  const [llmConfig, setLlmConfig] = useState<LLMConfig | null>(null);
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(API_MODE === 'live');
   const controller = useRef<AbortController | null>(null);
   const lastScenario = useRef<Scenario | undefined>(undefined);
+  const pendingCheck = useRef<string | null>(null);
   const runCounter = useRef(0);
 
   const abort = useCallback(() => {
@@ -59,6 +67,12 @@ export function useCheckerState(): Checker {
         setError(true);
         return;
       }
+      if (API_MODE === 'live' && !llmConfig && !scenario) {
+        pendingCheck.current = value;
+        setInputValue(value);
+        setLlmSettingsOpen(true);
+        return;
+      }
       abort();
       const ctrl = new AbortController();
       const runId = ++runCounter.current;
@@ -68,7 +82,11 @@ export function useCheckerState(): Checker {
       setError(false);
       setScreen({ name: 'checking' });
 
-      checkMessage(value, { signal: ctrl.signal, scenario }).then(
+      checkMessage(value, {
+        signal: ctrl.signal,
+        scenario,
+        llmConfig: scenario || !llmConfig ? undefined : llmConfig,
+      }).then(
         (response) => {
           if (ctrl.signal.aborted) return;
           if (response.status === 'result') setScreen({ name: 'result', result: response, runId });
@@ -81,8 +99,15 @@ export function useCheckerState(): Checker {
         },
       );
     },
-    [input, abort],
+    [input, abort, llmConfig],
   );
+
+  useEffect(() => {
+    if (!llmConfig || pendingCheck.current === null) return;
+    const text = pendingCheck.current;
+    pendingCheck.current = null;
+    run(text);
+  }, [llmConfig, run]);
 
   const retry = useCallback(() => {
     // Awaria z paska demo jest symulowana – ponowienie pokazuje zwykły wynik.
@@ -100,7 +125,29 @@ export function useCheckerState(): Checker {
     [abort],
   );
 
-  return { screen, input, setInput, error, run, retry, goStart };
+  const openLlmSettings = useCallback(() => setLlmSettingsOpen(true), []);
+  const closeLlmSettings = useCallback(() => {
+    if (llmConfig) setLlmSettingsOpen(false);
+  }, [llmConfig]);
+  const saveLlmConfig = useCallback((config: LLMConfig) => {
+    setLlmConfig(config);
+    setLlmSettingsOpen(false);
+  }, []);
+
+  return {
+    screen,
+    input,
+    setInput,
+    error,
+    run,
+    retry,
+    goStart,
+    llmConfig,
+    llmSettingsOpen,
+    openLlmSettings,
+    closeLlmSettings,
+    saveLlmConfig,
+  };
 }
 
 export const CheckerContext = createContext<Checker | null>(null);

@@ -11,6 +11,8 @@ interface ModalProps {
   busy?: boolean;
   /** Szersze okno na dłuższe treści informacyjne. */
   wide?: boolean;
+  /** Ustaw na false, gdy okno jest obowiązkowe i nie ma jeszcze zapisanych ustawień. */
+  closeable?: boolean;
   children: ReactNode;
 }
 
@@ -26,6 +28,7 @@ export default function Modal({
   tone = 'info',
   busy,
   wide,
+  closeable = true,
   children,
 }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -88,15 +91,17 @@ export default function Modal({
       }}
     >
       <div className="modal__box">
-        <button
-          type="button"
-          className="modal__close"
-          onClick={onClose}
-          disabled={busy}
-          aria-label="Zamknij okno"
-        >
-          <span aria-hidden="true">✕</span>
-        </button>
+        {closeable && (
+          <button
+            type="button"
+            className="modal__close"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Zamknij okno"
+          >
+            <span aria-hidden="true">✕</span>
+          </button>
+        )}
         {icon && (
           <span className="modal__icon" data-tone={tone} aria-hidden="true">
             {icon}

@@ -17,6 +17,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+try:
+    from llm_runtime import current_llm_config
+except ImportError:  # standalone analysis/ CLI
+
+    def current_llm_config():
+        return None
+
 ANALYSIS_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = ANALYSIS_DIR.parent
 PROJECT_ENV_FILE = PROJECT_ROOT / ".env"
@@ -78,10 +85,15 @@ class Settings:
         Starsze nazwy `OPENAI_*` / `LLM_MODEL` są akceptowane jako zapasowe.
         """
         load_environment(env_file, backend_env_file)
+        request_llm = current_llm_config()
         return cls(
-            api_key=_env("FREELLM_API_KEY", "OPENAI_API_KEY"),
-            base_url=_env("FREELLM_BASE_URL", "OPENAI_BASE_URL"),
-            model=_env("FREELLM_MODEL", "LLM_MODEL", default=DEFAULT_MODEL) or DEFAULT_MODEL,
+            api_key=request_llm.api_key if request_llm else _env("FREELLM_API_KEY", "OPENAI_API_KEY"),
+            base_url=request_llm.base_url
+            if request_llm
+            else _env("FREELLM_BASE_URL", "OPENAI_BASE_URL"),
+            model=request_llm.model
+            if request_llm
+            else _env("FREELLM_MODEL", "LLM_MODEL", default=DEFAULT_MODEL) or DEFAULT_MODEL,
             timeout=float(_env("FREELLM_TIMEOUT", "LLM_TIMEOUT_S", default="60") or 60),
             max_retries=int(_env("FREELLM_MAX_RETRIES", default="2") or 2),
             json_mode=_bool(_env("VERDICT_JSON_MODE", default="false")),
@@ -98,4 +110,7 @@ class Settings:
 
 def backend_model() -> str:
     """Model, którego użyje backend/textAnalysis (czyta tylko FREELLM_MODEL)."""
+    request_llm = current_llm_config()
+    if request_llm:
+        return request_llm.model
     return _env("FREELLM_MODEL", default=DEFAULT_MODEL) or DEFAULT_MODEL

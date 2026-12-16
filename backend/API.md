@@ -8,18 +8,22 @@ python -m pip install -r requirements.txt
 PYTHONPATH=backend:analysis:analysis/src uvicorn server:app --reload --port 8000 --no-access-log
 ```
 
-The app requires `DATABASE_URL`, the LLM settings used by `textAnalysis` and
-`analysis/inputDataAnalysis`, and the settings required by the enabled source
-providers. `DATABASE_SSL_MODE` defaults to `verify-full`; use `disable` only for
-a local database. When both are present, `DATABASE_SSL_MODE` overrides the
-connection URL's `sslmode` parameter. `CORS_ORIGINS` is a comma-separated list
-of exact browser origins. The deployment template is [`../render.yaml`](../render.yaml).
+The app requires `DATABASE_URL` and the settings required by enabled source
+providers. The browser's `POST /api/check` supplies its LLM settings per request;
+environment-backed `FREELLM_*` settings remain in use for the legacy GET API,
+WhatsApp, and standalone tools. `DATABASE_SSL_MODE` defaults to `verify-full`;
+use `disable` only for a local database. When both are present,
+`DATABASE_SSL_MODE` overrides the connection URL's `sslmode` parameter.
+`CORS_ORIGINS` is a comma-separated list of exact browser origins. The deployment
+template is [`../render.yaml`](../render.yaml).
 
 ## HTTP endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/check?text=...` | Run a full synchronous analysis for text or a bare website URL. |
+| `POST` | `/api/check` | Run a check with the user's one-request LLM settings (not persisted). |
+| `POST` | `/api/llm/test` | Test an OpenAI-compatible LLM connection without saving its settings. |
 | `POST` | `/api/check/{id}/report` | Store feedback for a returned result ID. |
 | `GET` | `/api/health` | Readiness check, including PostgreSQL connectivity. |
 | `GET` | `/api/trusted-sources` | Enabled trusted sources from the `trusted_sources` table (edited in the admin panel), public fields only (`id`, `name`, `url`, `trust`, `topics`, `description`). Refreshed every minute; never the code list: without the database `503 sources_unavailable`. |
@@ -56,6 +60,14 @@ text; browsers, proxies, or platform logs may record request URLs. The app and
 Uvicorn access logger avoid logging the query itself.
 Each request runs a fresh analysis and creates a new result ID; results are not
 cached.
+
+The browser app uses `POST /api/check` and sends `{ "text": "...", "llm": {
+"model": "...", "base_url": "https://provider.example/v1", "api_key": "..." } }`.
+These settings override the environment-backed model only for this request. They
+are held in request memory, are not written to the environment, database, or logs,
+and are sent to the selected provider to perform the analysis. The endpoint accepts public HTTPS provider URLs only. `POST /api/llm/test`
+accepts the same three fields (`model`, `base_url`, `api_key`) at the top level
+and sends a short test prompt; it does not persist the credentials.
 
 ```json
 {

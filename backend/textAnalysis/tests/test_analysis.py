@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from llm_runtime import LLMConfig, use_llm_config
 from textAnalysis.analysis import (
     AnalysisError,
     InputSanitizer,
@@ -99,6 +100,24 @@ def test_diffbot_token_is_not_in_settings_repr(monkeypatch) -> None:
 
     assert settings.diffbot_api_token == "secret-diffbot-token"
     assert "secret-diffbot-token" not in repr(settings)
+
+
+@pytest.mark.asyncio
+async def test_request_llm_settings_override_environment_without_mutating_it(monkeypatch) -> None:
+    monkeypatch.setenv("FREELLM_API_KEY", "environment-key")
+    monkeypatch.setenv("FREELLM_BASE_URL", "https://environment.example/v1")
+    monkeypatch.setenv("FREELLM_MODEL", "environment-model")
+
+    async with use_llm_config(
+        LLMConfig("one-request-key", "https://request.example/v1", "request-model", "8.8.8.8")
+    ):
+        settings = Settings.from_environment()
+        assert settings.freellm_api_key == "one-request-key"
+        assert settings.freellm_base_url == "https://request.example/v1"
+        assert settings.freellm_model == "request-model"
+
+    assert Settings.from_environment().freellm_api_key == "environment-key"
+    assert Settings.from_environment().freellm_model == "environment-model"
 
 
 def test_input_sanitizer_removes_control_characters_and_neutralizes_tags() -> None:

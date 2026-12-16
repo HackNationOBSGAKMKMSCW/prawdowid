@@ -23,6 +23,8 @@ export type ApiErrorCode =
   | 'analysis_failed'
   | 'invalid_analysis_result'
   | 'analysis_busy'
+  | 'invalid_llm_config'
+  | 'llm_connection_failed'
   // odmowa monitora panelu admina (backend/admin/web.py)
   | 'request_refused'
   | 'user_blocked'
@@ -90,6 +92,13 @@ export interface CheckOptions {
   signal?: AbortSignal;
   /** Wymusza przykładowy scenariusz (pasek demo). Zawsze używa danych przykładowych. */
   scenario?: Scenario;
+  llmConfig?: LLMConfig;
+}
+
+export interface LLMConfig {
+  model: string;
+  base_url: string;
+  api_key: string;
 }
 
 /** Po tym czasie sprawdzenie kończy się ekranem „Coś poszło nie tak”. */
@@ -103,8 +112,8 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-/** Limit `text` w `GET /api/check` (backend: `max_length=20_000`). */
-export const MAX_TEXT_LENGTH = 20_000;
+/** Limit `text` w `/api/check` (backend: `max_length=15_000`). */
+export const MAX_TEXT_LENGTH = 15_000;
 
 /** Sprawdza wiadomość albo link. */
 export function checkMessage(text: string, options: CheckOptions = {}): Promise<CheckResponse> {
@@ -114,10 +123,29 @@ export function checkMessage(text: string, options: CheckOptions = {}): Promise<
   if (text.length > MAX_TEXT_LENGTH) {
     return Promise.reject(new ApiError(422, 'request_too_large', 'Wiadomość jest za długa.'));
   }
+  if (options.llmConfig) {
+    return request<CheckResponse>('/check', {
+      method: 'POST',
+      signal: withTimeout(options.signal, CHECK_TIMEOUT_MS),
+      body: JSON.stringify({ text, llm: options.llmConfig }),
+    });
+  }
   const query = new URLSearchParams({ text });
   return request<CheckResponse>(`/check?${query.toString()}`, {
     method: 'GET',
     signal: withTimeout(options.signal, CHECK_TIMEOUT_MS),
+  });
+}
+
+/** Sprawdza połączenie bez zapisywania ustawień. */
+export function testLLMConnection(
+  config: LLMConfig,
+  signal?: AbortSignal,
+): Promise<{ status: 'ok' }> {
+  return request<{ status: 'ok' }>('/llm/test', {
+    method: 'POST',
+    signal: withTimeout(signal, 20_000),
+    body: JSON.stringify(config),
   });
 }
 

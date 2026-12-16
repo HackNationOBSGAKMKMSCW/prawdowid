@@ -76,3 +76,35 @@ def test_max_source_age_from_env(tmp_path, clean_env):
     assert Settings.from_environment(tmp_path / "a", tmp_path / "b").max_source_age_days == 90
     clean_env.delenv("VERDICT_MAX_SOURCE_AGE_DAYS")
     assert Settings.from_environment(tmp_path / "a", tmp_path / "b").max_source_age_days == 730
+
+
+@pytest.mark.asyncio
+async def test_per_request_llm_settings_override_all_assessment_config(clean_env, tmp_path):
+    from llm_runtime import LLMConfig, use_llm_config
+
+    from inputDataAnalysis.config import get_settings as input_settings
+
+    clean_env.setenv("FREELLM_API_KEY", "environment-key")
+    clean_env.setenv("FREELLM_BASE_URL", "https://environment.example/v1")
+    clean_env.setenv("FREELLM_MODEL", "environment-model")
+    request_llm = LLMConfig(
+        "one-request-key", "https://request.example/v1", "request-model", "8.8.8.8"
+    )
+
+    async with use_llm_config(request_llm):
+        verdict = Settings.from_environment(tmp_path / "missing.env", tmp_path / "missing-backend.env")
+        input_analysis = input_settings()
+        assert (verdict.api_key, verdict.base_url, verdict.model) == (
+            "one-request-key",
+            "https://request.example/v1",
+            "request-model",
+        )
+        assert (input_analysis.api_key, input_analysis.base_url, input_analysis.model) == (
+            "one-request-key",
+            "https://request.example/v1",
+            "request-model",
+        )
+        assert backend_model() == "request-model"
+
+    assert os.environ["FREELLM_API_KEY"] == "environment-key"
+    assert os.environ["FREELLM_MODEL"] == "environment-model"

@@ -50,7 +50,7 @@ katalogu głównego repo):
 ```bash
 # 1. backend: strona (/api/check, /api/check/{id}/report, /api/health, /api/trusted-sources)
 #    i symulator WhatsApp (/api/whatsapp/*), ta sama weryfikacja dla obu
-#    (DATABASE_URL i klucze modeli w głównym .env, wzór: .env.example; zob. backend/API.md)
+#    (DATABASE_URL w głównym .env, wzór: .env.example; zob. backend/API.md)
 PYTHONPATH=backend:analysis:analysis/src uvicorn server:app --port 8000
 
 # 2. frontend połączony z backendem
@@ -66,6 +66,10 @@ przez `WHATSAPP_PROXY_TARGET=http://127.0.0.1:8001`.
 prowadzić do `server:app` (ta sama domena albo `VITE_API_BASE_URL` + `CORS_ORIGINS`).
 
 W trybie `live`:
+- przy pierwszym wejściu strona prosi o model, adres HTTPS i klucz API; można
+  przetestować połączenie przed użyciem ustawień w bieżącej karcie;
+- ustawienia modelu nie są zapisywane w przeglądarce ani bazie aplikacji.
+  Są wysyłane do backendu i wybranego dostawcy AI podczas testu lub sprawdzania;
 - strona startowa pyta `GET /api/health` i ostrzega, gdy serwer nie działa;
 - błędy z backendu (`invalid_url`, `unsafe_url`, `url_unavailable`,
   `analysis_busy`, `analysis_timeout`, …) mają własne komunikaty, a przy
