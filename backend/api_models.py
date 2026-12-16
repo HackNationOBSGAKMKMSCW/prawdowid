@@ -5,6 +5,29 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class CustomLLMConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=200)
+    base_url: str = Field(min_length=1, max_length=2048)
+    api_key: str = Field(min_length=1, max_length=4096, repr=False)
+
+    @field_validator("model", "base_url", "api_key")
+    @classmethod
+    def values_must_not_be_blank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field must not be blank.")
+        return normalized
+
+
+class CheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=15_000)
+    llm: CustomLLMConfig
+
+
 class SourceResponse(BaseModel):
     quote: str
     publisher: str

@@ -123,6 +123,30 @@ async def test_none_values_are_not_sent():
 
 
 @pytest.mark.parametrize(
+    ("model", "temperature_sent"),
+    [
+        ("gemini-3.5-flash-lite", False),
+        ("gemini-3.6-flash", False),
+        ("gemini-4-argon", False),
+        ("gemini-2.5-flash", True),
+        ("gpt-4o-mini", True),
+    ],
+)
+async def test_temperature_omission_for_newer_gemini_models(model, temperature_sent):
+    client, sent = _client(lambda kwargs: None)
+    await llm_compat.create_chat_completion(
+        client,
+        model=model,
+        messages=[],
+        temperature=0.1,
+        reasoning_effort="none",
+    )
+
+    assert ("temperature" in sent[0]) is temperature_sent
+    assert sent[0]["reasoning_effort"] == "none"
+
+
+@pytest.mark.parametrize(
     ("value", "expected"), [(None, "none"), ("low", "low"), ("off", None), ("", None)]
 )
 def test_reasoning_effort_from_environment(monkeypatch, value, expected):

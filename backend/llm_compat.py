@@ -56,6 +56,20 @@ def reset() -> None:
     _effort_override.clear()
 
 
+def _requires_default_temperature(model: str) -> bool:
+    """Gemini 3.5+ rejects sampling parameters such as ``temperature``."""
+    model_id = model.rsplit("/", 1)[-1].lower()
+    if not model_id.startswith("gemini-"):
+        return False
+    version = model_id.removeprefix("gemini-").split("-", 1)[0].split(".")
+    try:
+        major = int(version[0])
+        minor = int(version[1]) if len(version) > 1 else 0
+    except ValueError:
+        return False
+    return (major, minor) >= (3, 5)
+
+
 def _next_effort(current: Any) -> str | None:
     """Następny poziom z drabiny po odrzuconym ``current`` (``None``: brak, usuń parametr)."""
     if current not in _EFFORT_LADDER:
@@ -67,6 +81,8 @@ def _next_effort(current: Any) -> str | None:
 async def create_chat_completion(client: Any, **kwargs: Any) -> Any:
     """``client.chat.completions.create`` bez parametrów, których model nie obsługuje."""
     model = str(kwargs.get("model") or "")
+    if _requires_default_temperature(model):
+        kwargs.pop("temperature", None)
     requested, override = kwargs.get("reasoning_effort"), _effort_override.get(model)
     # Tylko w górę: jawnie wyższy poziom (np. LLM_REASONING_EFFORT=high) zostaje.
     if (

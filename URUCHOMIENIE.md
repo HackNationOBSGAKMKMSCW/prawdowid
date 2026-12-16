@@ -39,12 +39,15 @@ cp .env.example .env
 |---|---|
 | `DATABASE_URL` | `postgresql://uzytkownik:haslo@localhost:5432/prawdowid` |
 | `DATABASE_SSL_MODE` | `disable` dla lokalnej bazy bez SSL |
-| `FREELLM_API_KEY`, `FREELLM_BASE_URL`, `FREELLM_MODEL` | model językowy (bez nich sprawdzanie kończy się błędem 502) |
+| `FREELLM_API_KEY`, `FREELLM_BASE_URL`, `FREELLM_MODEL` | model dla WhatsApp, narzędzi serwerowych i starszego GET API; strona w trybie `live` pyta użytkownika o własne dane |
 | `GOOGLE_FACT_CHECK_API_KEY` | klucz Google Fact Check Tools |
 | `VITE_API_MODE` | `live` – strona łączy się z backendem. **`mock` (domyślne) nie wysyła żadnych zapytań do backendu** |
 | `LOG_CONSOLE` | `true` – na konsoli backendu widać każdy etap sprawdzania |
 
 Pozostałe zmienne mają rozsądne wartości domyślne (opisy w `.env.example`).
+Ustawienia wpisane na stronie są używane tylko w pamięci aktywnej karty i nie są
+zapisywane przez aplikację. Do wykonania testu lub sprawdzenia są przekazywane
+do backendu i wybranego dostawcy AI.
 
 ## Krok 3. Baza danych (tylko za pierwszym razem)
 

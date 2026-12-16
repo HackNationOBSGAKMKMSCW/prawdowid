@@ -86,11 +86,16 @@ class OpenAIJsonLLM:
         from openai import AsyncOpenAI
 
         self.model = model
+        from llm_runtime import create_llm_client, current_llm_config
+
+        request_config = current_llm_config()
         # "none" turns off a reasoning model's thinking (Qwen3 on Ollama: ~15 s -> <1 s);
         # dropped for good if the endpoint rejects the parameter.
         self.reasoning_effort = reasoning_effort
-        self._client = AsyncOpenAI(
-            api_key=api_key, base_url=base_url, timeout=timeout, max_retries=1
+        self._client = (
+            create_llm_client(request_config, timeout=timeout, max_retries=1)
+            if request_config
+            else AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=1)
         )
 
     @classmethod

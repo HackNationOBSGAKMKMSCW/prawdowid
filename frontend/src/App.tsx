@@ -4,6 +4,7 @@ import { API_MODE } from './api/client.ts';
 import DemoBar from './components/DemoBar.tsx';
 import Footer from './components/Footer.tsx';
 import Header from './components/Header.tsx';
+import LLMSettingsDialog from './components/LLMSettingsDialog.tsx';
 import ViewSwitch from './components/ViewSwitch.tsx';
 import { AnnouncerProvider } from './lib/announcer.tsx';
 import { CheckerContext, useChecker, useCheckerState } from './lib/checker.ts';
@@ -47,7 +48,8 @@ export default function App() {
 
 /** Pierwszy widok: strona do sprawdzania wiadomości. */
 function WebApp({ prefs }: { prefs: ReturnType<typeof usePreferences> }) {
-  const checking = useChecker().screen.name === 'checking';
+  const checker = useChecker();
+  const checking = checker.screen.name === 'checking';
 
   return (
     <AnnouncerProvider>
@@ -79,6 +81,7 @@ function WebApp({ prefs }: { prefs: ReturnType<typeof usePreferences> }) {
           </div>
           {/* Na końcu kolejności Tab, zgodnie z położeniem w prawym dolnym rogu. */}
           <ViewSwitch />
+          <LLMSettingsDialog />
         </div>
       </SpeechProvider>
     </AnnouncerProvider>
